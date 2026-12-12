@@ -85,7 +85,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
   </div>
   <div id="home-list"></div>
   <p class="tiny muted" style="margin-top:10px">Import: MusicXML (.mxl oder .musicxml), z. B. bei MuseScore unter „Herunterladen → MusicXML“.</p>
-  <p class="tiny muted" style="margin-top:4px">Version 3 · Fallnoten, Anhören, Rhythmus</p>
+  <p class="tiny muted" style="margin-top:4px">Version 3.1 · Fallnoten, Anhören, Rhythmus</p>
   <details class="card set" style="margin-top:18px" id="home-set">
     <summary>Einstellungen</summary>
     <div id="set-body"></div>
@@ -878,7 +878,7 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     } else use = [{ part: parts[0], hand: () => 'R' }];
 
     // Durchlauf je Teil: Takte und Noten
-    let tempo = null;
+    let tempo = null, tempoSnd = null;   // gedruckte Metronomangabe hat Vorrang vor <sound tempo>
     const measLen = [], measInfo = [], raw = [];
     for (const u of use) {
       let div = 1, beats = 4, beatType = 4;
@@ -893,8 +893,8 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
             const tm = kid(c, 'time'); if (tm) { beats = parseInt(txt(tm, 'beats')) || beats; beatType = parseInt(txt(tm, 'beat-type')) || beatType; }
           } else if (tag === 'direction' || tag === 'sound') {
             const snd = tag === 'sound' ? c : kid(c, 'sound');
-            if (tempo == null && snd && snd.getAttribute('tempo')) tempo = parseFloat(snd.getAttribute('tempo'));
-            if (tempo == null) {
+            if (tempoSnd == null && snd && snd.getAttribute('tempo')) tempoSnd = parseFloat(snd.getAttribute('tempo'));
+            if (tempo == null && tag === 'direction') {
               const mt = c.querySelector('metronome');
               if (mt && txt(mt, 'per-minute')) {
                 const unit = { whole: 4, half: 2, quarter: 1, eighth: 0.5, '16th': 0.25 }[txt(mt, 'beat-unit')] || 1;
@@ -947,7 +947,7 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     if (!events.length) throw new Error('Keine spielbaren Noten gefunden.');
     const all = events.flatMap(e => e.notes.map(n => n.p));
     return {
-      title, composer, tempo: Math.round(tempo || 80), measures, events,
+      title, composer, tempo: Math.round(tempo || tempoSnd || 80), measures, events,
       range: [Math.min(...all), Math.max(...all)],
       hands: { R: events.some(e => e.notes.some(n => n.h === 'R')), L: events.some(e => e.notes.some(n => n.h === 'L')) },
       partInfo: use.map(u => u.part.name || u.part.id).join(' + ')
@@ -1335,7 +1335,7 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     pc: null, node: null, key: null, m0: 0, m1: 0, title: '', sub: '',
     hands: 'B', mode: 'w', pct: 100, simple: '', events: [], back: [], idx: 0, sat: new Set(), early: new Map(),
     running: false, paused: false, errs: 0, late: 0, rush: 0, rushEv: new Set(), kbKey: '', wrongEv: new Set(), lateEv: new Set(), mA: {}, mE: {}, mL: {}, devs: [],
-    base: 0, anchor: 0, bps: 1, nextClick: 0, nextBack: 0, backLog: [], suppress: 0, schedT: null, autoT: null, statusT: null, avail: { R: true, L: true }
+    base: 0, anchor: 0, bps: 1, clicks: [], ci: 0, bl0: 1, nextBack: 0, backLog: [], suppress: 0, schedT: null, autoT: null, statusT: null, avail: { R: true, L: true }
   };
   function openUnit(pc, n) {
     const [m0, m1] = uRange(pc, n);
@@ -1407,13 +1407,13 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     const bps = P.pc.target * pct / 100 / 60, t = now();
     if (PV.on) {
       const q = pvQ(); A.cancel();
-      Object.assign(PV, { base: q, t0: t, bps, nextClick: Math.ceil(q - 1e-6) });
+      Object.assign(PV, { base: q, t0: t, bps, ci: gridFrom(PV.clicks, q) });
       PV.i = PV.evs.findIndex(e => e.t >= q - 1e-6); if (PV.i < 0) PV.i = PV.evs.length;
     }
     if (P.running && P.mode === 't') {
       if (!P.paused) {
         P.base = sT(t); P.anchor = t; A.cancel();
-        P.nextClick = Math.ceil(P.base - 1e-6);
+        P.ci = gridFrom(P.clicks, P.base);
         P.nextBack = P.back.findIndex(b => b.t >= P.base - 1e-6); if (P.nextBack < 0) P.nextBack = P.back.length;
       }
       P.bps = bps;
@@ -1500,10 +1500,10 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     if (A.eng && A.eng.learning > 0) toast('Kurz still – die App hört sich den Raum an');
     if (P.mode === 't') {
       P.bps = P.pc.target * P.pct / 100 / 60;
-      const m = P.pc.measures[P.m0];
-      const cnt = S.settings.countIn ? Math.min(4, Math.max(2, Math.round(m.beats * 4 / m.bt))) : 0;
-      P.base = P.events[0].t - cnt; P.anchor = now(); P.cntStart = P.base;
-      P.nextClick = Math.ceil(P.base - 1e-6); P.nextBack = 0;
+      const m = P.pc.measures[P.m0], cnt = S.settings.countIn ? barBeats(m) : 0;
+      P.clicks = clickGrid(P.pc, P.m0, P.m1, cnt); P.bl0 = beatLen(m);
+      P.base = Math.min(P.events[0].t, m.t0) - cnt * P.bl0; P.anchor = now();
+      P.ci = gridFrom(P.clicks, P.base); P.nextBack = 0;
       clearInterval(P.schedT); P.schedT = setInterval(schedTick, 25); schedTick();
       setStatus(cnt ? 'Einzählen …' : 'Los!', '');
     } else setStatus(waitText(), '');
@@ -1519,16 +1519,28 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     if (was && !silent) setStatus('Gestoppt', '');
   }
   const sT = t => P.paused ? P.base : P.base + (t - P.anchor) / 1000 * P.bps;
-  function isBar(b, c0) { return Math.abs(b - (c0 == null ? P.cntStart : c0)) < 1e-3 || P.pc.measures.some(m => Math.abs(m.t0 - b) < 1e-3); }
+  // Schlag-Raster: 12/8, 6/8 … in punktierten Vierteln, sonst nach Taktart-Nenner
+  const beatLen = m => (m.bt === 8 && m.beats % 3 === 0 && m.beats > 3) ? 1.5 : 4 / m.bt;
+  const barBeats = m => Math.max(2, Math.min(4, Math.round(m.beats * 4 / m.bt / beatLen(m))));
+  function clickGrid(pc, m0, m1, cnt) {
+    const out = [], M0 = pc.measures[m0], bl0 = beatLen(M0);
+    for (let k = cnt; k >= 1; k--) out.push({ t: M0.t0 - k * bl0, acc: k === cnt });
+    for (let i = m0; i <= m1; i++) {
+      const m = pc.measures[i], bl = beatLen(m), nom = m.beats * 4 / m.bt;
+      if (m.len < nom - 1e-6) { const pts = []; for (let t = m.t0 + m.len - bl; t >= m.t0 - 1e-6; t -= bl) pts.unshift(t); for (const t of pts) out.push({ t, acc: false }); }
+      else for (let t = m.t0, k = 0; t < m.t0 + m.len - 1e-6; t += bl, k++) out.push({ t, acc: k === 0 });
+    }
+    return out;
+  }
+  const gridFrom = (g, t) => { const i = g.findIndex(c => c.t >= t - 1e-6); return i < 0 ? g.length : i; };
   const tolQ = () => (S.settings.rhythmTol + S.settings.latency / 1000) * P.bps;
   function schedTick() {
     if (!P.running || P.mode !== 't' || P.paused || !A.ctx) return;
     const t = now(), s = sT(t), ahead = s + 0.15 * P.bps, ct = A.ctx.currentTime;
     const end = P.events[P.events.length - 1].t + 0.01;
-    while (P.nextClick <= ahead && P.nextClick <= end) {
-      const when = ct + (P.nextClick - s) / P.bps;
-      if (S.settings.metro && when >= ct - 0.01) A.click(Math.max(ct, when), isBar(P.nextClick));
-      P.nextClick += 1;
+    while (P.ci < P.clicks.length && P.clicks[P.ci].t <= ahead && P.clicks[P.ci].t <= end) {
+      const c = P.clicks[P.ci++], when = ct + (c.t - s) / P.bps;
+      if ((S.settings.metro || c.t < P.events[0].t - 1e-6) && when >= ct - 0.01) A.click(Math.max(ct, when), c.acc);
     }
     if (S.settings.backing && P.hands !== 'B') {
       while (P.nextBack < P.back.length && P.back[P.nextBack].t <= ahead) {
@@ -1539,7 +1551,9 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     }
     P.backLog = P.backLog.filter(b => t - b.t < 2000);
     A.prune();
-    if (s < P.events[0].t - 0.05) setStatus('Einzählen … ' + Math.ceil(P.events[0].t - s), '');
+    const st0 = P.pc.measures[P.m0].t0;
+    if (s < st0 - 0.05) setStatus('Einzählen … ' + Math.max(1, Math.ceil((st0 - s) / P.bl0 - 1e-6)), '');
+    else if ($('#p-status').textContent.startsWith('Einzählen')) setStatus('Los!', '');
   }
   function pause(reason) {
     if (P.paused) return;
@@ -1548,11 +1562,12 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     const ev = P.events[P.idx];
     if (reason === 'late' && !P.lateEv.has(P.idx)) { P.late++; P.lateEv.add(P.idx); P.mL[ev.m] = (P.mL[ev.m] || 0) + 1; setStatus(waitText(), 'bad'); }
   }
-  function resume() {
+  function resume(t) {
     const ev = P.events[P.idx];
-    P.paused = false; P.base = ev.t; P.anchor = now();
+    // Uhr ab dem tatsächlichen Anschlag weiterlaufen lassen (nicht ab Erkennung), sonst wirkt alles danach „zu früh“
+    P.paused = false; P.base = ev.t; P.anchor = Math.min(now(), t != null ? t - S.settings.latency : now());
     clearTimeout(P.statusT); setStatus('Weiter im Takt …', '');
-    P.nextClick = Math.ceil(P.base - 1e-6);
+    P.ci = gridFrom(P.clicks, P.base);
     P.nextBack = P.back.findIndex(b => b.t >= P.base - 1e-6); if (P.nextBack < 0) P.nextBack = P.back.length;
   }
   function practiceFrame(dbL, dbS, t) {
@@ -1593,7 +1608,7 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     const ev = P.events[P.idx];
     P.mA[ev.m] = (P.mA[ev.m] || 0) + 1;
     if (P.mode === 't') {
-      if (P.paused) resume();
+      if (P.paused) resume(t);
       else {
         const dev = (sT(t - S.settings.latency) - ev.t) / P.bps;   // Sekunden, + = zu spät
         P.devs.push(dev * 1000);
@@ -1690,7 +1705,7 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
 
 
   // ---------- Anhören: Abschnitt im richtigen Rhythmus vorspielen ----------
-  const PV = { on: false, t0: 0, base: 0, bps: 1, evs: [], i: 0, nextClick: 0, first: 0, end: 0, c0: 0, T: null, kk: '' };
+  const PV = { on: false, t0: 0, base: 0, bps: 1, evs: [], i: 0, clicks: [], ci: 0, bl0: 1, first: 0, end: 0, T: null, kk: null };
   const pvQ = () => PV.base + (now() - PV.t0) / 1000 * PV.bps;
   function pvStart() {
     if (P.running) stopRun(true);
@@ -1700,10 +1715,10 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     for (const e of P.back) for (const x of e.notes) evs.push({ t: e.t, p: x.p, d: x.d || 0.5, h: x.h, v: 0.5 });
     if (!evs.length) { toast('In diesem Bereich gibt es keine Noten.'); return; }
     evs.sort((a, b) => a.t - b.t || a.p - b.p);
-    const cnt = S.settings.countIn ? 2 : 0;
-    const first = evs[0].t, end = Math.max(...evs.map(e => e.t + e.d));
-    Object.assign(PV, { on: true, evs, i: 0, bps: P.pc.target * P.pct / 100 / 60, base: first - cnt, c0: first - cnt, first, end, kk: null });
-    PV.t0 = now() + 120; PV.nextClick = Math.ceil(PV.base - 1e-6);
+    const m = P.pc.measures[P.m0], cnt = S.settings.countIn ? 2 : 0, bl0 = beatLen(m);
+    const first = evs[0].t, end = Math.max(...evs.map(e => e.t + e.d)), clicks = clickGrid(P.pc, P.m0, P.m1, cnt);
+    Object.assign(PV, { on: true, evs, i: 0, bps: P.pc.target * P.pct / 100 / 60, base: Math.min(first, m.t0) - cnt * bl0, first, end, kk: null, clicks, bl0 });
+    PV.t0 = now() + 120; PV.ci = gridFrom(clicks, PV.base);
     clearInterval(PV.T); PV.T = setInterval(pvTick, 25); pvTick();
     $('#p-listen').textContent = '■ Stopp'; $('#p-listen').classList.add('on');
     setStatus('Hör zu – so klingt es im richtigen Rhythmus', '');
@@ -1712,17 +1727,17 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
   function pvTick() {
     if (!PV.on || !A.ctx) return;
     const q = pvQ(), ahead = q + 0.2 * PV.bps, ct = A.ctx.currentTime, at = b => ct + (b - q) / PV.bps;
-    while (PV.nextClick <= ahead && PV.nextClick < PV.end - 0.01) {
-      const b = PV.nextClick, w = at(b);
-      if ((b < PV.first - 1e-6 || S.settings.metro) && w >= ct - 0.01) A.click(Math.max(ct, w), isBar(b, PV.c0));
-      PV.nextClick += 1;
+    while (PV.ci < PV.clicks.length && PV.clicks[PV.ci].t <= ahead && PV.clicks[PV.ci].t < PV.end - 0.01) {
+      const c = PV.clicks[PV.ci++], w = at(c.t);
+      if ((c.t < PV.first - 1e-6 || S.settings.metro) && w >= ct - 0.01) A.click(Math.max(ct, w), c.acc);
     }
     while (PV.i < PV.evs.length && PV.evs[PV.i].t <= ahead) {
       const e = PV.evs[PV.i++], w = at(e.t);
       if (w >= ct - 0.02) A.tone(e.p, Math.max(ct, w), e.d / PV.bps, e.v, true);
     }
     A.prune();
-    if (q < PV.first - 0.05) setStatus('Einzählen … ' + Math.ceil(PV.first - q), '');
+    const st0 = P.pc.measures[P.m0].t0;
+    if (q < st0 - 0.05) setStatus('Einzählen … ' + Math.max(1, Math.ceil((st0 - q) / PV.bl0 - 1e-6)), '');
     else if ($('#p-status').textContent.startsWith('Einzählen')) setStatus('Hör zu …', '');
     if (q > PV.end + 0.6 * PV.bps) { pvStop(); setStatus('Jetzt du – tippe auf Start', ''); }
   }
@@ -1786,7 +1801,11 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
       }
       // Taktstriche und Schläge
       g.font = '600 10px -apple-system,system-ui,sans-serif'; g.textBaseline = 'bottom';
-      for (let b = Math.ceil(q); b <= q + LA; b++) { g.fillStyle = 'rgba(255,255,255,.06)'; g.fillRect(0, Y(b), W, 1); }
+      P.pc.measures.forEach(m => {
+        if (m.t0 > q + LA || m.t0 + m.len < q) return;
+        const bl = beatLen(m);
+        for (let b = m.t0 + bl; b < m.t0 + m.len - 1e-6; b += bl) if (b >= q && b <= q + LA) { g.fillStyle = 'rgba(255,255,255,.07)'; g.fillRect(0, Y(b), W, 1); }
+      });
       P.pc.measures.forEach((m, i) => {
         if (m.t0 < q - 0.01 || m.t0 > q + LA || i < P.m0 || i > P.m1 + 1) return;
         const y = Math.round(Y(m.t0));
