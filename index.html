@@ -85,7 +85,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
   </div>
   <div id="home-list"></div>
   <p class="tiny muted" style="margin-top:10px">Import: MusicXML (.mxl oder .musicxml), z. B. bei MuseScore unter „Herunterladen → MusicXML“.</p>
-  <p class="tiny muted" style="margin-top:4px">Version 3.1 · Fallnoten, Anhören, Rhythmus</p>
+  <p class="tiny muted" style="margin-top:4px">Version 3.2 · Ton auch im Stummmodus</p>
   <details class="card set" style="margin-top:18px" id="home-set">
     <summary>Einstellungen</summary>
     <div id="set-body"></div>
@@ -1037,13 +1037,18 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
   }
 
   // ---------- Audio: Mikro + Klangerzeugung ----------
+  // iPhone: ohne das spielt Web Audio im Stummmodus keinen Ton. Mit Mikro muss es „play-and-record“ sein.
+  const setSession = t => { try { if (navigator.audioSession && navigator.audioSession.type !== t) navigator.audioSession.type = t; } catch (e) { /* nicht unterstützt */ } };
   const A = {
     ctx: null, master: null, stream: null, an: null, anS: null, bl: null, bs: null, timer: null, eng: null, onFrame: null, sched: [], noiseBuf: null,
     ensureCtx() {
+      if (!this.stream) setSession('playback');
       if (!this.ctx) {
         const C = window.AudioContext || window.webkitAudioContext;
         this.ctx = new C({ latencyHint: 'interactive' });
-        this.master = this.ctx.createGain(); this.master.gain.value = 0.9; this.master.connect(this.ctx.destination);
+        const comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
+        this.master = this.ctx.createGain(); this.master.gain.value = 1.6; this.master.connect(comp); comp.connect(this.ctx.destination);
         const b = this.ctx.createBuffer(1, 1, this.ctx.sampleRate), src = this.ctx.createBufferSource(); src.buffer = b; src.connect(this.ctx.destination); src.start(0);
       }
       if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
@@ -1055,9 +1060,11 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
       if (this.stream) return true;
       if (!window.isSecureContext) throw new Error('Das Mikro funktioniert nur, wenn die App über https:// geöffnet ist.');
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Dieser Browser erlaubt keinen Mikro-Zugriff.');
+      setSession('play-and-record');
       try {
         this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       } catch (e) {
+        setSession('playback');
         throw new Error(e && e.name === 'NotAllowedError' ? 'Mikro-Zugriff wurde abgelehnt. In Safari: aA-Symbol → Website-Einstellungen → Mikrofon erlauben.' : 'Mikro konnte nicht gestartet werden.');
       }
       const c = this.ctx;
@@ -1088,7 +1095,7 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     stopMic() {
       clearInterval(this.timer); this.timer = null;
       if (this.eng && this.eng.refLvl) { S.settings.refLvl = Math.round(this.eng.refLvl); save(); }
-      if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+      if (this.stream) { this.stream.getTracks().forEach(t => t.stop()); setTimeout(() => { if (!this.stream) setSession('playback'); }, 50); }
       try { this.src && this.src.disconnect(); this.sink && this.sink.disconnect(); } catch (e) { /* egal */ }
       this.stream = null; this.an = null; this.anS = null;
     },
@@ -1100,7 +1107,8 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
       const end = when + Math.max(0.25, dur) + 0.3;
       g.gain.exponentialRampToValueAtTime(0.0001, end);
       g.connect(this.master);
-      [[1, 1], [2, 0.35], [3, 0.12]].forEach(([h, a]) => {
+      // tiefe Töne mit mehr Obertönen, sonst hört man sie aus dem Handylautsprecher kaum
+      (p < 52 ? [[1, 1], [2, 0.8], [3, 0.5], [4, 0.3]] : [[1, 1], [2, 0.35], [3, 0.12]]).forEach(([h, a]) => {
         const o = c.createOscillator(), og = c.createGain(); o.frequency.value = f * h; og.gain.value = a;
         o.connect(og); og.connect(g); o.start(when); o.stop(end + 0.05);
         if (track) this.sched.push({ o, when });
