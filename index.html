@@ -85,6 +85,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
   </div>
   <div id="home-list"></div>
   <p class="tiny muted" style="margin-top:10px">Import: MusicXML (.mxl oder .musicxml), z. B. bei MuseScore unter „Herunterladen → MusicXML“.</p>
+  <p class="tiny muted" style="margin-top:4px">Version 2 · Erkennung auf dein Klavier eingestellt</p>
   <details class="card set" style="margin-top:18px" id="home-set">
     <summary>Einstellungen</summary>
     <div id="set-body"></div>
@@ -204,6 +205,8 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
 .heard span{padding:4px 10px;border-radius:99px;background:var(--panel2);font-weight:700;animation:pop .3s}
 @keyframes pop{from{transform:scale(.7);opacity:0}}
 .kbm{background:var(--keyb);border-radius:14px;padding:10px;margin-top:10px}
+#m-kb rect{cursor:pointer}
+#m-res.ok{background:color-mix(in srgb,var(--ok) 16%,transparent)}
 </style>
 <section class="view" id="v-mic">
   <div class="top"><button class="back" data-go="home" aria-label="Zurück">‹</button><h2 class="grow">Mikro einrichten</h2></div>
@@ -213,11 +216,17 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
       <div class="st" id="m-s1"><div><b>Mikro starten</b><div class="small muted">Safari fragt einmal nach der Erlaubnis.</div><button class="btn primary" id="m-start" style="margin-top:8px">Mikro starten</button></div></div>
       <div class="st" id="m-s2"><div><b>Ruhe messen</b><div class="small muted">2 Sekunden still sein – die App lernt das Grundrauschen im Raum.</div><button class="btn" id="m-quiet" style="margin-top:8px" disabled>Ruhe messen</button></div></div>
       <div class="st" id="m-s3"><div><b>Stimmung messen</b><div class="small muted">Spiel ein paarmal das a′ (A über dem mittleren C) und lass es klingen.</div><button class="btn" id="m-tune" style="margin-top:8px" disabled>Stimmung messen</button><div class="small" id="m-tune-out"></div></div></div>
-      <div class="st" id="m-s4"><div><b>Testen</b><div class="small muted">Spiel einzelne Töne und Akkorde. Die App zeigt, was sie hört.</div></div></div>
+      <div class="st" id="m-s4"><div><b>Treffer-Test</b><div class="small muted">Tippe unten eine Taste an und spiel genau die. So prüft die App auch beim Üben: grün = erkannt, rot = anderer Ton gehört.</div></div></div>
     </div>
     <div><div class="row small"><span class="grow">Pegel</span><span id="m-lvl" class="muted">–</span></div><div class="meter"><i id="m-meter"></i></div></div>
     <div class="kbm"><div class="kb" id="m-kb"></div></div>
-    <div class="heard" id="m-heard"></div>
+    <div class="row" style="justify-content:space-between">
+      <button class="btn" id="m-oct-d" aria-label="Oktave tiefer">‹ tiefer</button>
+      <b id="m-target" style="font-size:20px">Taste antippen</b>
+      <button class="btn" id="m-oct-u" aria-label="Oktave höher">höher ›</button>
+    </div>
+    <div class="status" id="m-res" style="margin:4px 0"></div>
+    <div class="row" style="justify-content:space-between"><span class="small muted" id="m-score">–</span><button class="btn" id="m-rand">Zufällige Taste</button></div>
     <div><div class="row small"><span class="grow">Empfindlichkeit</span><b id="m-sens-v"></b></div><input type="range" id="m-sens" min="0.6" max="1.8" step="0.1"><div class="tiny muted">Höher, wenn leise Töne fehlen. Niedriger, wenn Töne erkannt werden, die du nicht gespielt hast.</div></div>
     <button class="btn primary block" id="m-done">Fertig</button>
   </div>
@@ -245,6 +254,8 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
     }
   }
   const LO = 21, HI = 108;
+  let GATEF = (typeof process !== 'undefined' && process.env && process.env.GATEF) ? +process.env.GATEF : 100;
+  let PROM = (typeof process !== 'undefined' && process.env && process.env.PROM) ? +process.env.PROM : 14;
 
   function midiFreq(m, cents) { return 440 * Math.pow(2, (m - 69) / 12 + (cents || 0) / 1200); }
 
@@ -263,8 +274,8 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
       this.lastStrike = new Float64Array(128).fill(-1e9);
       this.pend = new Float64Array(128);
       this.st = new Uint8Array(128); this.pk = new Float32Array(128); this.arm = new Float64Array(128);
-      this.hP = new Float32Array(128 * 40); this.vO = new Float32Array(128); this.vP = new Float32Array(128); this.attU = new Float64Array(128); this.vAtt = new Float32Array(128); this.attT = new Float64Array(128); this.lg = new Float32Array(128); this.pa = new Uint8Array(128); this.pMo = new Float32Array(128); this.pMp = new Float32Array(128); this.drop = new Uint8Array(128);
-      this.cluster = null; this.recent = [];
+      this.hP = new Float32Array(128 * 40); this.vO = new Float32Array(128); this.vP = new Float32Array(128); this.attU = new Float64Array(128); this.lastOnset = -1e9; this.flux = 0; this.vAtt = new Float32Array(128); this.attT = new Float64Array(128); this.lg = new Float32Array(128); this.pa = new Uint8Array(128); this.pMo = new Float32Array(128); this.pMp = new Float32Array(128); this.drop = new Uint8Array(128);
+      this.cluster = null; this.recent = []; this.refLvl = 50; this.deferred = [];
       this.level = 0;
       this.setTuning(this.cents);
     }
@@ -272,7 +283,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
       this.cents = c || 0;
       this.f0 = new Float32Array(128);
       // typische Streckung der Klavierstimmung (Diskant höher, Bass tiefer)
-      const st = n => n > 72 ? (n - 72) * 0.5 : n < 48 ? -(48 - n) * 0.4 : 0;
+      const st = n => n > 96 ? 14.4 + (n - 96) * 2.6 : n > 72 ? (n - 72) * 0.6 : n < 48 ? -(48 - n) * 0.6 : 0;
       for (let n = LO; n <= HI; n++) this.f0[n] = midiFreq(n, this.cents + st(n));
     }
     setSensitivity(s) { this.sens = Math.max(0.4, Math.min(2.5, s || 1)); }
@@ -318,7 +329,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
 
     _peaks(db) {
       const nz = this.noise, isPk = this.isPk, df = this.df, nb = this.nb;
-      isPk.fill(0);
+      isPk.fill(0); if (!this.isSt) this.isSt = new Uint8Array(this.nb);
       let maxS = 0;
       for (let k = 2; k <= this.kmax; k++) {
         const b = db[k];
@@ -336,6 +347,16 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
         if (pk - local < 10) continue;          // keine echte Spitze (Leckeffekt)
         const s = pk - nz[k];
         if (s < 4) continue;
+        // streng: Gipfel deutlich über dem Median der Umgebung (Hall/Anschlagsgeräusch hat nur flache Zufallsgipfel)
+        let strict = 1;
+        if (k * df >= GATEF) {
+          const w = this._mw || (this._mw = []); w.length = 0;
+          for (let j = Math.max(1, k - 14); j <= k - 3; j++) w.push(db[j]);
+          for (let j = k + 3; j <= Math.min(nb - 1, k + 14); j++) w.push(db[j]);
+          w.sort((x, y) => x - y);
+          if (pk - w[w.length >> 1] < PROM) strict = 0;
+        }
+        this.isSt[k] = strict;
         isPk[k] = 1; this.pkF[k] = (k + p) * df; this.pkS[k] = s;
         if (s > maxS) maxS = s;
       }
@@ -343,25 +364,25 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
     }
 
     // Stärke (dB über Rauschen) eines Spektralgipfels nahe f
-    ev(f, tolC) {
+    ev(f, tolC, strict) {
       if (f >= this.kmax * this.df) return 0;
       const k0 = Math.round(f / this.df);
       const tol = tolC + 1200 * Math.log2(1 + 0.2 * this.df / f);
       let best = 0;
       for (let k = Math.max(2, k0 - 2); k <= Math.min(this.kmax, k0 + 2); k++) {
-        if (!this.isPk[k]) continue;
+        if (!this.isPk[k] || (strict && !this.isSt[k])) continue;
         const c = Math.abs(1200 * Math.log2(this.pkF[k] / f));
         if (c <= tol && this.pkS[k] > best) best = this.pkS[k];
       }
       return best;
     }
 
-    _own(n) {
+    _own(n, strict) {
       const f = this.f0[n];
       const st = h => h * f * (1 + 0.00015 * h * h);
-      const c1 = this.ev(f, n > 72 ? 42 : 35);
+      const c1 = this.ev(f, n > 96 ? 55 : n > 72 ? 42 : 35, strict);
       if (f >= 100) return c1;
-      const c3 = this.ev(st(3), 40), c5 = this.ev(st(5), 45);
+      const c3 = this.ev(st(3), 40, strict), c5 = this.ev(st(5), 45, strict);
       const a = [c1, c3, c5].sort((x, y) => y - x);
       return a[1] > 6 ? (a[0] + a[1]) / 2 : 0;
     }
@@ -415,9 +436,30 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
 
     // Ein Frame verarbeiten. ctx: {expected:Set, backing:[{n,t}], suppressUntil}
     // Liefert aufgelöste Anschlag-Cluster: [{t, notes:[{n, exp, o}], ghosts:[n]}]
+    // Breitbandiger Anschlag (Hammer) im kurzen Fenster: Summe der Pegelanstiege über 60 ms
+    _flux(dbS, t) {
+      const nb = dbS.length, dfS = this.sr / (nb * 2);
+      const lo = Math.max(2, Math.round(80 / dfS)), hi = Math.min(nb - 1, Math.round(6000 / dfS));
+      if (!this.fh) { this.fh = []; this.fv = []; }
+      this.fh.push(Float32Array.from(dbS)); if (this.fh.length > 4) this.fh.shift();
+      let f = 0;
+      if (this.fh.length === 4) {
+        const pr = this.fh[0]; let mx = -200;
+        for (let k = lo; k < hi; k++) if (dbS[k] > mx) mx = dbS[k];
+        const fl = mx - 70;
+        for (let k = lo; k < hi; k++) { if (dbS[k] < fl) continue; const r = dbS[k] - Math.max(pr[k], fl); if (r > 0) f += r; }
+        f /= (hi - lo);
+      }
+      this.fv.push(f); if (this.fv.length > 100) this.fv.shift();
+      const med = this.fv.slice().sort((a, b) => a - b)[this.fv.length >> 1] || 0;
+      this.flux = f;
+      if (f >= Math.max(6 / this.sens, 3.5 * med)) this.lastOnset = t;
+    }
+
     process(db, t, ctx, dbS) {
       ctx = ctx || {};
       if (dbS && (!this.bands || this.nbS !== dbS.length)) this._shortInit(dbS.length);
+      if (dbS) this._flux(dbS, t); else this.lastOnset = t;
       this._updateNoise(db);
       const out = [];
       if (this.learning > 0 || !this.noise) return out;
@@ -467,6 +509,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
         // Tonwiederholung eines erwarteten Tons: kurzes Fenster zeigt frischen Anschlag
         let qr = false;
         if (!ok && att && this.st[n] === 1 && o >= pres && o - this.vAtt[n] >= 0.8 && this.attT[n] > this.lastStrike[n] + 90 && ctx.expected && ctx.expected.has(n)) { ok = true; pr = true; qr = true; }
+        if (ok && t - this.lastOnset > 180) ok = false;     // kein Hammeranschlag in der Nähe → Schwebung/Rauschen
         if (ok) {
           if (this.pend[n] && t - this.pend[n] < 70) {
             strikes.push({ n, o, t0: this.pend[n], pr, qr, pre: mo === 1e9 ? 0 : mo });
@@ -482,7 +525,19 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
           if (!q || q.o < s.o) this.cluster.m.set(s.n, s);
         }
       }
-      if (this.cluster && t - this.cluster.tc >= 80) {
+      if (this.deferred.length) {           // zurückgestellte erwartete Töne nachprüfen
+        const keep = [];
+        for (const d of this.deferred) {
+          if (!(ctx.expected && ctx.expected.has(d.n))) continue;
+          if (!this._clean(d.n, d.cur) && this.O[d.n] >= this.refLvl - 30) {
+            const m = this._specExplained(d.n, d.notes.filter(x => !d.cur.has(x)), null, [...d.cur].filter(e => e !== d.n));
+            if (m < 0) { out.push({ t: d.t0, notes: [{ n: d.n, exp: true, o: this.O[d.n] }], ghosts: [] }); this.recent.push({ n: d.n, t: d.t0, exp: true, o: this.O[d.n] }); continue; }
+          }
+          if (t < d.until) keep.push(d);
+        }
+        this.deferred = keep;
+      }
+      if (this.cluster && t - this.cluster.tc >= 80 && t - this.cluster.t0 >= 120) {   // warten, bis das Spektrum nach dem Anschlag steht
         out.push(this._resolve(this.cluster, ctx));
         this.cluster = null;
       }
@@ -499,6 +554,44 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
         if (Math.abs(1200 * Math.log2(f / fh)) <= 40) return true;
       }
       return false;
+    }
+
+    // Erklärt Ton m (tiefer) den Ton n als Oberton? m muss selbst klar klingen: eigener Grundton
+    // und mehrere eigene Teiltöne, die NICHT auf n liegen (strenge Gipfel)
+    _explains(m, n, known, excl) {     // known: m ist erwartet/schon erkannt → lockerere Prüfung; excl: Töne, deren Teiltöne nicht als Beleg zählen
+      const ratio = Math.pow(2, (n - m) / 12), h = Math.round(ratio);
+      if (h < 2 || Math.abs(1200 * Math.log2(ratio / h)) > 75) return false;
+      const f0 = this.f0[m], strict = !known;
+      const other = fk => excl && excl.some(e => e !== m && this._onPartial(fk, e));
+      if (!known) {
+        if (f0 >= 100) { if (this.ev(f0, 35, true) < 15) return false; }
+        else { let low = 0; for (let k = 1; k <= 5; k++) { const fk = k * f0 * (1 + 0.00015 * k * k); if (!other(fk) && this.ev(fk, 45, true) >= 12) low++; } if (low < 3) return false; }
+      }
+      let cnt = 0;
+      for (let k = 1; k <= 14; k++) {
+        if (k % h === 0) continue;
+        const fk = k * f0 * (1 + 0.00015 * k * k);
+        if (fk >= this.kmax * this.df) break;
+        if (other(fk)) continue;
+        if (this.ev(fk, 35 + 3 * k, strict) >= 12 && ++cnt >= 3) return true;
+      }
+      return false;
+    }
+    _attacked(m, t0) { return Math.abs(this.attT[m] - t0) < 160 || Math.abs(this.lastStrike[m] - t0) < 220; }
+    _specExplained(n, cands, known, excl) {   // nur echte Kandidaten (angeschlagen, kürzlich gehört oder erwartet) dürfen erklären
+      for (const m of cands) if (m < n && n - m >= 12 && HARM[n - m] && this._explains(m, n, known && known.has(m), excl)) return m;
+      return -1;
+    }
+
+    // Klingt Ton m gerade (mehrere eigene Teiltöne deutlich da)?
+    _sounding(m) {
+      const f0 = this.f0[m]; let cnt = 0, av = 0;
+      for (let k = 1; k <= 16; k++) {
+        const fk = k * f0 * (1 + 0.00015 * k * k);
+        if (fk >= this.kmax * this.df) break;
+        av++; if (this.ev(fk, 35 + 3 * k) >= 12) cnt++;
+      }
+      return cnt >= Math.min(3, Math.max(1, av - 1));
     }
 
     // Phantom-Ton (nur für unerwartete Kandidaten): zu wenige eigene Teiltöne,
@@ -522,6 +615,25 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
       return true;
     }
 
+    // Klingt der erwartete Ton sauber (eigener Grundton als klare Spitze, dazu 2. oder 3. Teilton)?
+    _clean(n, cur) {
+      const f1 = this.f0[n];
+      if (f1 < 100) return null;
+      if (this._own(n, true) < this.presThr) return 'unklar';
+      if (f1 < 1000 && !cur.has(n - 12) && this.ev(2 * f1 * 1.0006, 43) < 8 && this.ev(3 * f1 * 1.0013, 47) < 8) return 'ohneOberton';
+      return null;
+    }
+
+    _preMin(n, t0) {   // Pegel des Tons kurz vor dem Anschlag
+      const L = this.L, base = n * L; let mn = 1e9;
+      for (let j = 1; j < L && j <= this.frames; j++) {
+        const q = (this.hi - j + L) % L, tq = this.hT[q];
+        if (tq > t0 - 20) continue; if (tq < t0 - 220) break;
+        if (this.hO[base + q] < mn) mn = this.hO[base + q];
+      }
+      return mn === 1e9 ? 0 : mn;
+    }
+
     _resolve(cl, ctx) {
       const t0 = cl.t0, O = this.O;
       const exp = ctx.expected || new Set();
@@ -530,11 +642,18 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
       const suppressed = ctx.suppressUntil && t0 < ctx.suppressUntil;
       const range = ctx.range || [LO, HI];
       this.recent = this.recent.filter(r => t0 - r.t < 3000);
+      // erwartete Töne, deren Grundton erst etwas später im langen Fenster auftaucht
+      for (const n of exp) if (!cl.m.has(n) && t0 - this.lastStrike[n] > 300 && O[n] >= this.presThr && O[n] - this._preMin(n, t0) >= this.riseThr) { cl.m.set(n, { n, o: O[n], t0, pr: true, late: true }); this.lastStrike[n] = t0; this.st[n] = 1; this.pk[n] = O[n]; this.vO[n] = O[n]; }
       const notes = [...cl.m.keys()].sort((a, b) => a - b);
+      const str = n => Math.max(cl.m.get(n).o, O[n]);
+      const maxS = Math.max(0, ...notes.map(str));
       const expNotes = notes.filter(n => exp.has(n)).concat(this.recent.filter(r => r.exp && t0 - r.t < 1500).map(r => r.n), backing);
+      const knownSet = new Set([...exp].concat(this.recent.filter(r => t0 - r.t < 1500).map(r => r.n)));
+      const explCands = [...new Set(notes.concat(this.recent.filter(r => t0 - r.t < 1500).map(r => r.n), [...exp]))].sort((a, b) => a - b);
       const acc = [], ghosts = [];
+      const why = (n, w) => { ghosts.push(n); if (this.debug) this.debug[n] = w; };
       for (const n of notes) {
-        const isExp = exp.has(n), sk = cl.m.get(n), on = sk.o;
+        const isExp = exp.has(n), sk = cl.m.get(n), on = str(n);
         let by = null;
         for (const a of acc) if (HARM[n - a.n] && (a.exp || a.o >= on - 12)) { by = a.exp ? (cur.has(n) && cur.has(a.n) ? 'exp' : 'old') : 'wrong'; break; }
         if (!by) for (const r of this.recent) {
@@ -543,20 +662,38 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
           else if (!sk.pr && on < Math.max(O[r.n], this.pk[r.n], r.o) + 3) { by = 'old'; break; }
         }
         if (!by) for (const b of backing) if (n - b > 0 && HARM[n - b]) { by = 'backing'; break; }
-        if (!isExp) {
-          const again = !ctx.test && this.recent.some(r => r.n === n);   // klang gerade schon → kein neuer Fehler
-          let under = false;                                 // Oberton eines noch klingenden Tons
+        if (isExp) {
+          if (by === 'wrong' || by === 'old') { why(n, 'by:' + by); continue; }
+          if (on < this.refLvl - 30) { why(n, 'schwach'); continue; }            // viel leiser als deine Anschläge sonst → Nebengeräusch
+          const cl2 = this._clean(n, cur);
+          if (cl2) { why(n, cl2); this.deferred.push({ n, t0, until: t0 + 340, exp, cur, notes }); continue; }   // evtl. gleich noch klarer → kurz weiter prüfen
+          const m = this._specExplained(n, notes.filter(x => !cur.has(x)), null, [...cur].filter(e => e !== n));   // Oberton eines gerade angeschlagenen, nicht erwarteten tieferen Tons
+          if (m >= 0 && !(cur.has(n) && cur.has(m))) { why(n, 'oberton'); continue; }
+        } else {
+          if (on < this.refLvl - 20) { why(n, 'schwach'); continue; }
+          const f1 = this.f0[n];
+          if (f1 < 1000 && this.ev(2 * f1 * 1.0006, 43) < 10) { why(n, 'ohneOberton'); continue; }   // echte Klaviertöne haben einen kräftigen 2. Teilton
+          const loud = ctx.test && on >= maxS - 0.01;   // Testansicht: der stärkste Ton darf auch ohne strenge Prüfung durch
+          if (O[n] < this.presThr || (!loud && this._own(n, true) < this.presThr)) { why(n, 'kurz'); continue; }   // nur Anschlagsrauschen/Hall
+          if (on < maxS - 25) { why(n, 'leise'); continue; }                     // viel leiser als der Rest
+          if (by) { why(n, 'by:' + by); continue; }
+          if (this._specExplained(n, explCands, knownSet, [...cur]) >= 0) { why(n, 'oberton'); continue; }
+          if (!ctx.test && this.recent.some(r => r.n === n)) { why(n, 'again'); continue; }   // klang gerade schon
+          let under = false;                                                      // Oberton eines klingenden Tons
           for (const r of this.recent) { const m = r.n; if (n - m >= 12 && HARM[n - m] && O[m] >= this.presThr && O[m] >= on - 10) { under = true; break; } }
-          if (!under) for (const m of exp) if (n - m >= 12 && HARM[n - m] && O[m] >= this.presThr) { under = true; break; }  // Oberton eines erwarteten, klingenden Tons
-          const why = again ? 'again' : under ? 'under' : backing.includes(n) ? 'backing' : by ? 'by:' + by : suppressed ? 'supp' : (n < range[0] || n > range[1]) ? 'range' : this._phantom(n, expNotes) ? 'phantom' : null;
-          if (why) { ghosts.push(n); if (this.debug) this.debug[n] = why; continue; }
-        } else if (by === 'wrong' || by === 'old') { ghosts.push(n); continue; }
+          if (!under) for (const m of exp) if (n - m >= 12 && HARM[n - m] && this._explains(m, n, true)) { under = true; break; }
+          if (under) { why(n, 'under'); continue; }
+          if (backing.includes(n)) { why(n, 'backing'); continue; }
+          if (suppressed) { why(n, 'supp'); continue; }
+          if (n < range[0] || n > range[1]) { why(n, 'range'); continue; }
+          if (this._phantom(n, expNotes)) { why(n, 'phantom'); continue; }
+        }
         acc.push({ n, exp: isExp, o: on });
       }
       const wr = acc.filter(a => !a.exp).map(a => a.n);
       const fin = acc.filter(a => !(a.exp && cl.m.get(a.n).qr && wr.some(w => Math.abs(w - a.n) <= 2)));
       for (const a of acc) if (!fin.includes(a)) ghosts.push(a.n);
-      for (const a of fin) this.recent.push({ n: a.n, t: t0, exp: a.exp, o: a.o });
+      for (const a of fin) { this.recent.push({ n: a.n, t: t0, exp: a.exp, o: a.o }); if (a.exp) this.refLvl += (Math.min(90, a.o) - this.refLvl) * 0.15; }
       return { t: t0, notes: fin, ghosts };
     }
 
@@ -650,7 +787,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
     const txt = decodeText(u8);
     if (!/<score-(partwise|timewise)/.test(txt)) {
       if (/^MThd/.test(txt)) throw new Error('Das ist eine MIDI-Datei. Bitte bei MuseScore „MusicXML“ herunterladen.');
-      if (/^%PDF/.test(txt)) throw new Error('Das ist ein PDF. Die App braucht die MusicXML-Datei (bei MuseScore: Herunterladen → MusicXML).');
+      if (/^%PDF/.test(txt)) throw new Error('Das ist ein PDF – darin sind die Noten nur ein Bild. Lade bei MuseScore zusätzlich „MusicXML“ herunter, oder schick das PDF an Claude: Du bekommst eine MusicXML-Datei zurück, die du hier importierst.');
       throw new Error('Keine MusicXML-Datei erkannt.');
     }
     return txt;
@@ -889,6 +1026,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
       this.src = src; this.sink = sink;
       this.bl = new Float32Array(this.an.frequencyBinCount); this.bs = new Float32Array(this.anS.frequencyBinCount);
       this.eng = new PianoEngine.PitchEngine({ sampleRate: c.sampleRate, fftSize: 8192, tuningCents: S.settings.tuning, sensitivity: S.settings.sens });
+      if (S.settings.refLvl) this.eng.refLvl = S.settings.refLvl;
       const nz = S.settings.noise;
       if (nz && nz.sr === c.sampleRate && nz.data && nz.data.length === this.bl.length) this.eng.setNoise(nz.data);
       else this.eng.startNoiseLearning(40);
@@ -905,6 +1043,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
     },
     stopMic() {
       clearInterval(this.timer); this.timer = null;
+      if (this.eng && this.eng.refLvl) { S.settings.refLvl = Math.round(this.eng.refLvl); save(); }
       if (this.stream) this.stream.getTracks().forEach(t => t.stop());
       try { this.src && this.src.disconnect(); this.sink && this.sink.disconnect(); } catch (e) { /* egal */ }
       this.stream = null; this.an = null; this.anS = null;
@@ -1468,17 +1607,32 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
   }
 
   // ---------- Mikro einrichten ----------
-  const M = { tuning: false, vals: [], heard: [] };
+  const M = { tuning: false, vals: [], heard: [], lo: 48, target: null, hits: 0, tries: 0 };
   function openMicView() {
     show('mic');
     const st = S.settings;
     $('#m-sens').value = st.sens; $('#m-sens-v').textContent = st.sens.toFixed(1);
-    kbBuild($('#m-kb'), 36, 95);
-    $('#m-heard').innerHTML = ''; M.heard = [];
+    M.lo = M.lo || 48; M.target = null; M.hits = 0; M.tries = 0;
+    micKb();
+    $('#m-res').textContent = ''; $('#m-res').className = 'status'; $('#m-score').textContent = '–'; $('#m-target').textContent = 'Taste antippen';
     $('#m-tune-out').textContent = st.calibratedAt ? `Zuletzt: ${st.tuning > 0 ? '+' : ''}${st.tuning} Cent` : '';
     ['#m-s1', '#m-s2', '#m-s3', '#m-s4'].forEach(s => $(s).classList.remove('done'));
     if (A.live) micReady();
   }
+  function micKb() {
+    kbBuild($('#m-kb'), M.lo, M.lo + 35);
+    if (M.target != null) kbSet($('#m-kb'), new Map([[M.target, 'er']]));
+  }
+  function setTarget(n) {
+    M.target = n; M.tStart = now();
+    kbSet($('#m-kb'), new Map([[n, 'er']]));
+    $('#m-target').textContent = 'Spiel ' + nnO(n);
+    $('#m-res').textContent = A.live ? 'Ich höre zu …' : 'Erst oben das Mikro starten'; $('#m-res').className = 'status';
+  }
+  $('#m-kb').addEventListener('click', e => { const r = e.target.closest('rect'); if (r) setTarget(+r.dataset.n); });
+  $('#m-oct-d').onclick = () => { M.lo = Math.max(21, M.lo - 12); micKb(); };
+  $('#m-oct-u').onclick = () => { M.lo = Math.min(72, M.lo + 12); micKb(); };
+  $('#m-rand').onclick = () => { let n; do { n = M.lo + Math.floor(Math.random() * 36); } while (n === M.target); setTarget(n); };
   function micReady() {
     $('#m-s1').classList.add('done'); $('#m-start').disabled = true; $('#m-start').textContent = 'Mikro läuft';
     $('#m-quiet').disabled = false; $('#m-tune').disabled = false;
@@ -1520,17 +1674,27 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
     leaveMic(); show('home');
   };
   function micFrame(dbL, dbS, t) {
-    const e = A.eng;
-    const out = e.process(dbL, t, { expected: new Set(), range: [21, 108], test: true }, dbS);
+    const e = A.eng, tg = M.target;
+    const ex = new Set(tg != null ? [tg] : []);
+    const out = e.process(dbL, t, { expected: ex, current: ex, range: [21, 108] }, dbS);
     $('#m-meter').style.width = Math.min(100, e.level / 60 * 100) + '%';
     $('#m-lvl').textContent = e.learning > 0 ? 'lerne Raum …' : e.level > 6 ? Math.round(e.level) + ' dB' : 'still';
     if (M.tuning) { const v = e.tuningPeak(440); if (v != null) M.vals.push(v); }
+    if (tg == null || M.tuning) return;
     for (const c of out) {
-      if (!c.notes.length) continue;
-      for (const x of c.notes) kbFlash($('#m-kb'), x.n, 'ok', 700);
-      M.heard.unshift(c.notes.map(x => nnO(x.n)).join(' + ')); M.heard = M.heard.slice(0, 8);
-      $('#m-heard').innerHTML = M.heard.map(h => `<span>${esc(h)}</span>`).join('');
-      if (M.heard.length >= 3) $('#m-s4').classList.add('done');
+      const ok = c.notes.find(x => x.exp), bad = c.notes.filter(x => !x.exp);
+      if (ok) {
+        M.hits++; M.tries++;
+        kbFlash($('#m-kb'), tg, 'ok', 900);
+        $('#m-res').textContent = '✓ ' + nnO(tg) + ' erkannt'; $('#m-res').className = 'status ok';
+        if (M.hits >= 3) $('#m-s4').classList.add('done');
+        setTimeout(() => { if (M.target === tg && cur.view === 'mic') { let n; do { n = M.lo + Math.floor(Math.random() * 36); } while (n === tg); setTarget(n); } }, 1200);
+      } else if (bad.length) {
+        M.tries++;
+        for (const x of bad) kbFlash($('#m-kb'), x.n, 'bad', 900);
+        $('#m-res').textContent = '✗ ' + bad.map(x => nnO(x.n)).join(' ') + ' gehört – gesucht ' + nnO(tg); $('#m-res').className = 'status bad';
+      }
+      $('#m-score').textContent = `${M.hits} von ${M.tries} richtig erkannt`;
     }
   }
 
@@ -1539,7 +1703,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
     if (document.hidden) { if (P.running) stopRun(); if (cur.view !== 'mic') A.stopMic(); }
   });
   $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') { $('#modal').classList.remove('on'); clearTimeout(P.autoT); } });
-  window.KC = { get S() { return S; }, P, A, show, openUnit, tree, makeSections, finish, startRun, stopRun }; // für Tests
+  window.KC = { get S() { return S; }, P, A, show, openUnit, openRange, tree, makeSections, finish, startRun, stopRun }; // für Tests
   show('home');
 })();
 
