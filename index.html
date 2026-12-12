@@ -85,7 +85,7 @@ details.set summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;
   </div>
   <div id="home-list"></div>
   <p class="tiny muted" style="margin-top:10px">Import: MusicXML (.mxl oder .musicxml), z. B. bei MuseScore unter „Herunterladen → MusicXML“.</p>
-  <p class="tiny muted" style="margin-top:4px">Version 3.2 · Ton auch im Stummmodus</p>
+  <p class="tiny muted" style="margin-top:4px">Version 3.3 · Alle Tasten beschriftet</p>
   <details class="card set" style="margin-top:18px" id="home-set">
     <summary>Einstellungen</summary>
     <div id="set-body"></div>
@@ -150,7 +150,11 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
 .kb .er{fill:var(--rh)}.kb .el{fill:var(--lh)}
 .kb .ok{fill:var(--ok)!important}.kb .bad{fill:var(--bad)!important}
 .kb .w.nx{fill:#cfdbff}.kb .b.nx{fill:#3a4374}
-.kb text{font-size:9px;fill:#6d6860;pointer-events:none}
+.kb text{pointer-events:none;font-family:-apple-system,system-ui,sans-serif}
+.kb .wl{font-size:var(--fw,12px);fill:#6d6860;font-weight:600}.kb .wl.c{fill:#2b2a2e;font-weight:800}
+.kb .bl{font-size:var(--fb,8px);fill:#c9c6cf;font-weight:700}
+.kb .er+text,.kb .el+text,.kb .ok+text,.kb .bad+text{fill:#fff}
+.kb .b.nx+text{fill:#fff}
 .prog{height:4px;border-radius:99px;background:#2a2a30;margin-top:8px;overflow:hidden}.prog>i{display:block;height:100%;background:var(--felt);width:0}
 .pside{display:grid;gap:10px;align-content:start}
 .stage{font-size:14px;text-align:center;margin:0}
@@ -1015,16 +1019,31 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
     const W = 20, H = 84, BW = 12, BH = 52;
     const whites = []; for (let n = lo; n <= hi; n++) if (!BLACK.has(n % 12)) whites.push(n);
     let s = `<svg viewBox="0 0 ${whites.length * W} ${H}" role="img" aria-label="Klaviatur">`;
+    // jede Taste beschriftet: weiße unten (C mit Oktave), schwarze gestapelt (Buchstabe über ♯)
     whites.forEach((n, i) => {
       s += `<rect class="w" data-n="${n}" x="${i * W + .5}" y=".5" width="${W - 1}" height="${H - 1}" rx="2.5"/>`;
-      if (n % 12 === 0) s += `<text x="${i * W + W / 2}" y="${H - 6}" text-anchor="middle">C${Math.floor(n / 12) - 1}</text>`;
+      s += `<text class="wl${n % 12 === 0 ? ' c' : ''}" x="${i * W + W / 2}" y="${H - 7}" text-anchor="middle">${n % 12 === 0 ? 'C' + (Math.floor(n / 12) - 1) : NAMES[n % 12]}</text>`;
     });
-    whites.forEach((n, i) => { if (n + 1 <= hi && BLACK.has((n + 1) % 12)) s += `<rect class="b" data-n="${n + 1}" x="${(i + 1) * W - BW / 2}" y=".5" width="${BW}" height="${BH}" rx="2"/>`; });
+    whites.forEach((n, i) => {
+      const b = n + 1; if (b > hi || !BLACK.has(b % 12)) return;
+      const x = (i + 1) * W - BW / 2, nm = NAMES[b % 12], cx = x + BW / 2;
+      s += `<rect class="b" data-n="${b}" x="${x}" y=".5" width="${BW}" height="${BH}" rx="2"/>`;
+      s += nm.length > 1 ? `<text class="bl" x="${cx}" y="${BH - 13}" text-anchor="middle">${nm[0]}<tspan x="${cx}" dy="1.05em">${nm.slice(1)}</tspan></text>` : `<text class="bl" x="${cx}" y="${BH - 5}" text-anchor="middle">${nm}</text>`;
+    });
     el.innerHTML = s + '</svg>';
     el._keys = {}; el.querySelectorAll('rect').forEach(r => el._keys[r.dataset.n] = r);
     const geo = { lo, hi, vbW: whites.length * W, x: {} };
     whites.forEach((n, i) => { geo.x[n] = [i * W + 1.5, W - 3, false]; if (n + 1 <= hi && BLACK.has((n + 1) % 12)) geo.x[n + 1] = [(i + 1) * W - BW / 2 + 1, BW - 2, true]; });
     el._geo = geo;
+    kbFont(el);
+    if (window.ResizeObserver && !el._ro) { el._ro = new ResizeObserver(() => kbFont(el)); el._ro.observe(el); }
+  }
+  // Schrift so groß, dass sie auch bei vielen Tasten lesbar bleibt (Einheit: Tastatur-Koordinaten)
+  function kbFont(el) {
+    const w = el.clientWidth; if (!w || !el._geo) return;
+    const sc = w / el._geo.vbW;
+    el.style.setProperty('--fw', Math.min(14, Math.max(10, 11 / sc)).toFixed(1) + 'px');
+    el.style.setProperty('--fb', Math.min(10, Math.max(7, 8 / sc)).toFixed(1) + 'px');
   }
   function kbSet(el, map) { // map: midi → class
     if (!el._keys) return;
@@ -1838,10 +1857,13 @@ body.pm .wrap{max-width:none;padding:calc(env(safe-area-inset-top) + 8px) max(12
             else { a = i < ci ? 0.35 : 0.92; fill = `rgba(${c},${a})`; }
             g.fillStyle = fill; rr(bx, top, bw, h, Math.min(4, bw / 3)); g.fill();
             if (!faint && i === ci) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); }
-            if (!faint && bw >= 12 && h >= 14) {
-              g.fillStyle = 'rgba(255,255,255,.95)'; g.font = `700 ${bw >= 16 ? 11 : 9}px -apple-system,system-ui,sans-serif`;
-              g.textAlign = 'center'; g.fillText(x.s || nn(x.p), bx + bw / 2, Math.min(y0 - 3, H - 3)); g.textAlign = 'left';
-            }
+            // Name auf jedem Balken; bei kurzen/schmalen Balken mit dunklem Rand, damit er lesbar bleibt
+            const fs = Math.round(Math.max(9, Math.min(12, bw * 0.8))), ly = Math.min(h >= fs + 4 ? y0 - 3 : y0 - h / 2 + fs * 0.38, H - 3);
+            g.font = `700 ${fs}px -apple-system,system-ui,sans-serif`; g.textAlign = 'center'; g.lineJoin = 'round';
+            const lbl = x.s || nn(x.p);
+            if (bw < g.measureText(lbl).width + 3 || h < fs + 4) { g.strokeStyle = faint ? 'rgba(0,0,0,.35)' : 'rgba(0,0,0,.75)'; g.lineWidth = 3; g.strokeText(lbl, bx + bw / 2, ly); }
+            g.fillStyle = faint ? 'rgba(255,255,255,.5)' : 'rgba(255,255,255,.97)'; g.fillText(lbl, bx + bw / 2, ly);
+            g.textAlign = 'left';
           }
         }
       };
